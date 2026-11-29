@@ -850,18 +850,29 @@ $('impCheck').onclick=async()=>{
   rows.forEach(r=>{const k=key(r);if(k)cnt[k]=(cnt[k]||0)+1});
   rows.forEach(r=>{const k=key(r);if(k&&cnt[k]>1)r._i.push('עוד נפטר רשום באותו קבר');r.notes=r._i.length?r._i.join(', '):null});
   // מצב עדכון: מדלגים על נפטרים שכבר קיימים בבית העלמין
-  const nk=v=>String(v??'').replace(/\s+/g,' ').trim();
+  // השוואת שמות סלחנית: בלי ניקוד, גרשיים ומקפים, רווחים אחידים
+  const nk=v=>String(v??'').replace(/[֑-ׇ'"׳״`]/g,'').replace(/[-–]/g,' ').replace(/\s*\(\s*/g,' (').replace(/\s*\)\s*/g,') ').replace(/\s+/g,' ').trim();
+  const kNm=r=>nk(r.last_name)+'|'+nk(r.first_name);
   // מספר שורה בקובץ לבד לא מזהה נפטר (קובץ ממוין מחדש = מספרים אחרים), לכן תמיד יחד עם השם
-  const kSrc=r=>[r.source_id,nk(r.last_name),nk(r.first_name)].join('|');
-  const kName=r=>[nk(r.last_name),nk(r.first_name),r.death_date||''].join('|'), kPlace=r=>[nk(r.last_name),nk(r.first_name),r.plot||'',r.row_no||'',r.grave_no||''].join('|');
-  let exist=0, dup=0; const have=new Set();
+  const kSrc=r=>r.source_id+'|'+kNm(r), kName=r=>kNm(r)+'|'+(r.death_date||''), kYear=r=>kNm(r)+'|'+(r.death_date||'').slice(0,4),
+    kPlace=r=>kNm(r)+'|'+[r.gush||'1',r.plot||'',r.row_no||'',r.grave_no||''].join('|');
+  let exist=0, dup=0; const have=new Set(), sids=new Set();
   if(!DEMO){$('impCheck').disabled=true;$('impCheck').textContent='בודק מול הרשומות הקיימות…';
-    for(let f=0;;f+=1000){const {data}=await sb.from('deceased').select('source_id,last_name,first_name,death_date,plot,row_no,grave_no').eq('cemetery_id',cem).order('id').range(f,f+999);
-      for(const x of data||[]){exist++;have.add('S'+kSrc(x));have.add('N'+kName(x));have.add('P'+kPlace(x))}
+    for(let f=0;;f+=1000){const {data}=await sb.from('deceased').select('source_id,last_name,first_name,death_date,gush,plot,row_no,grave_no').eq('cemetery_id',cem).order('id').range(f,f+999);
+      for(const x of data||[]){exist++;if(x.source_id!=null)sids.add(x.source_id);have.add('S'+kSrc(x));have.add('O'+kNm(x));
+        if(x.death_date){have.add('N'+kName(x));have.add('Y'+kYear(x))}
+        if(x.plot&&x.row_no&&x.grave_no)have.add('P'+kPlace(x))}
       if(!data||data.length<1000)break}
     $('impCheck').disabled=false;$('impCheck').textContent='בדיקה ותצוגה מקדימה'}
-  if(exist){const keep=rows.filter(r=>{const d=(m.source_id!=null&&have.has('S'+kSrc(r)))||(r.death_date&&have.has('N'+kName(r)))||(r.plot&&r.row_no&&r.grave_no&&have.has('P'+kPlace(r)));if(d)dup++;return!d});
-    rows.length=0;rows.push(...keep)}
+  if(exist){const keep=rows.filter(r=>{
+      const full=r.plot&&r.row_no&&r.grave_no;
+      const d=(m.source_id!=null&&have.has('S'+kSrc(r)))||(r.death_date&&(have.has('N'+kName(r))||have.has('Y'+kYear(r))))||(full&&have.has('P'+kPlace(r)))
+        // שורה בלי תאריך או בלי מיקום מלא (למשל שתוקנה בעבר ב"רשומות לבדיקה") – מספיק שאותו שם כבר קיים
+        ||((!r.death_date||!full)&&have.has('O'+kNm(r)));
+      if(d)dup++;return!d});
+    rows.length=0;rows.push(...keep);
+    // מזהה שכבר תפוס במאגר (למשל מספר שורה מהייבוא הקודם) – הנפטר החדש נשמר בלי מזהה
+    rows.forEach(r=>{if(r.source_id!=null&&sids.has(r.source_id))r.source_id=null})}
   imp.rows=rows;
   const by={}; rows.forEach(r=>r._i.forEach(x=>{const k=x.replace(/ \(.*/,'');by[k]=(by[k]||0)+1}));
   const plotsN=new Set(rows.filter(r=>r.plot).map(r=>r.gush+'/'+r.plot)).size;
